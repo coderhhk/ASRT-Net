@@ -1,0 +1,7 @@
+-r requirements.txt
+mne==1.8.0
+mne-icalabel==0.7.0
+python-picard==0.8.1
+onnxruntime==1.19.2
+pybv==0.7.6
+threadpoolctl==3.6.0
