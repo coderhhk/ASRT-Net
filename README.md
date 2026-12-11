@@ -55,6 +55,6 @@ Each manifest describes a continuous BrainVision recording and the trial excerpt
 
 Cleaning uses the acquisition cap's CURRY coordinate file. For any manually confirmed bad channels, repeat `--bad-channel CHANNEL` when running the cleaning command. Once both trials for each participant are exported, generate the feature files and run training using the commands above.
 
-## Upstream license
+## License
 
-The bundled EmT implementation comes from [EmT](https://github.com/yi-ding-cs/EmT) and is subject to the noncommercial terms in [LICENSE-CBCR](LICENSE-CBCR).
+See [LICENSE-CBCR](LICENSE-CBCR) for the noncommercial terms that apply to the bundled third-party code.
