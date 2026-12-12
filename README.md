@@ -13,10 +13,6 @@ python train_veed.py --data data/features --output runs/veed
 
 The feature directory contains one `sub-*.npz` per participant. Each file contains normalized DE-LDS features `x` shaped `(N, 21, 62, 5)` and window labels `y` shaped `(N,)`, with happiness coded 0 and sadness coded 1. Use the 20 participants from the study to run its full 20-fold design.
 
-Each fold reserves one participant for testing and four of the remaining participants for model selection. The remaining participants are used to train for up to 20 epochs. The selected epoch maximizes mean participant validation accuracy, with macro F1 as a tie-breaker. That epoch count is used to train a fresh model on all non-test participants before scoring the held-out participant. Results include per-fold accuracy, macro F1, and balanced accuracy, plus the mean and sample standard deviation across folds.
-
-The default inner splits are generated from the supplied filenames. To use archived splits, pass `--splits /path/to/plan.json`. The JSON must contain `custom_splits`, an array of objects with `fold`, `test`, `train_pool`, `validation`, and `inner_train` fields. Use `--fold 1` to select one fold. The script uses CUDA when available and accepts `--device cpu` to run on CPU.
-
 ## Generate features from cleaned EEG
 
 ```sh
