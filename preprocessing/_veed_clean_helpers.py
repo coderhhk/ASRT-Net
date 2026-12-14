@@ -1,5 +1,3 @@
-"""Signal-cleaning helpers extracted from the VEED ICA pipeline."""
-
 import hashlib
 import json
 from pathlib import Path
@@ -8,10 +6,11 @@ import mne
 import numpy as np
 from scipy import signal
 
+from . import VEED_HZ
 from .features import MAIN
 
 CAP = None
-PROTOCOL=dict(version='conservative_v1',fs_output=500,filter_fit_hz=[1,100],
+PROTOCOL=dict(version='conservative_v2',fs_output=VEED_HZ,filter_fit_hz=[1,100],
     filter_final_hz=[1,75],filter='4th-order Butterworth SOS forward-backward; separate valid stretches',
     notch='50 Hz, Q=35, all participants; forward-backward',
     reference='good scalp channel average before ICA; all 62 average after interpolation',
@@ -22,7 +21,7 @@ PROTOCOL=dict(version='conservative_v1',fs_output=500,filter_fit_hz=[1,100],
     masks='source saturation/flat/jumps with 2s padding, filter edges 2s, residual 1s amplitude/muscle flags',
     residual_p2p_uv=200,residual_rms_floor_uv=0.1,
     muscle_residual='1-second 30-70Hz Hilbert envelope: robust z >5 AND >=4 scalp channels',
-    alignment='all original native samples, markers and task boundaries retained; never concatenate across rejected time',
+    alignment='native source coordinates; trials and validity masks at 250 Hz without concatenating across rejected time',
     manual_confirmed_bad_channels={})
 
 
@@ -70,7 +69,6 @@ def info(fs,bads=()):
 
 
 def filter_valid(x,valid,fs):
-    # Reflection at each valid stretch; BAD boundaries never bridged by filtering.
     y=x.copy();sos=signal.butter(4,[1,100],btype='bandpass',fs=fs,output='sos')
     b,a=signal.iirnotch(50,35,fs=fs)
     for start,end in runs(valid):
@@ -84,9 +82,6 @@ def flat_masks(x,fs):
     for v in x:
         equal=np.diff(v)==0;mask=np.zeros(len(v),bool)
         for a,b in runs(equal):
-            # ADC plateau >=100ms above 800uV, or any flat run >=500ms.
             if b-a>=int(.5*fs) or (b-a>=int(.1*fs) and abs(v[a])>=800e-6):mask[a:b+1]=True
         masks.append(mask);fractions.append(mask.mean())
     return masks,np.array(fractions)
-
-

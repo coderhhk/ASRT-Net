@@ -1,5 +1,3 @@
-"""Read manifests and write results atomically."""
-
 import json
 import os
 from pathlib import Path

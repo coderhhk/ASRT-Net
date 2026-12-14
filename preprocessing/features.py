@@ -1,5 +1,3 @@
-"""Shared channel order, EEG feature extraction, and per-subject scaling."""
-
 import configparser
 import numpy as np
 from scipy import signal
@@ -44,7 +42,6 @@ def transform(x,mean,std):
 
 
 def differential_entropy(frames, sampling_hz, bands=BANDS, power_floor=1e-20):
-    """Compute DE for a batch of shape (frames, channels, samples)."""
     hz, psd = signal.periodogram(
         frames, fs=sampling_hz, window="hann", detrend="constant", axis=-1
     )

@@ -1,5 +1,3 @@
-"""ASRT-Net for binary VEED emotion recognition."""
-
 import math
 
 import torch
@@ -132,5 +130,4 @@ class ASRTNet(nn.Module):
 
 
 def build_asrt_net(*, seed=20261112):
-    """Build the VEED ASRT-Net model with 713,684 trainable parameters."""
     return ASRTNet(seed)

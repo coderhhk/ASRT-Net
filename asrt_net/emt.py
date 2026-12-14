@@ -1,4 +1,3 @@
-# This is the network script
 import torch
 import torch.nn as nn
 from einops import rearrange
@@ -11,10 +10,6 @@ DEVICE = 'cuda' if torch.cuda.is_available() else 'cpu'
 
 
 class GraphConvolution(Module):
-    """
-    LGG-specific GCN layer
-    """
-
     def __init__(self, in_features, out_features, bias=True):
         super(GraphConvolution, self).__init__()
         self.in_features = in_features
@@ -25,7 +20,6 @@ class GraphConvolution(Module):
             self.bias = Parameter(torch.zeros((1, 1, out_features), dtype=torch.float32))
         else:
             self.register_parameter('bias', None)
-        #self.reset_parameters()
 
     def reset_parameters(self):
         stdv = 1. / math.sqrt(self.weight.size(1))
@@ -40,10 +34,6 @@ class GraphConvolution(Module):
 
 
 class GCN(Module):
-    """
-    Simple GCN layer, similar to https://arxiv.org/abs/1609.02907
-    """
-
     def __init__(self, in_features, out_features, bias=True):
         super(GCN, self).__init__()
         self.in_features = in_features
@@ -102,7 +92,6 @@ class ChebyNet(Module):
         degree = torch.sum(adj, dim=1)
         degree_norm = torch.div(1.0, torch.sqrt(degree) + 1.0e-5)
         degree_matrix = torch.diag(degree_norm)
-        # we approximate lambda_max ~= 2
         L = - torch.matmul(torch.matmul(degree_matrix, adj), degree_matrix)
         return L
 
@@ -113,23 +102,21 @@ class ChebyNet(Module):
         return L
 
     def chebyshev(self, x, L):
-        # to do graph convolution here] X_0 = X, X_1 = L.X, X_k = 2.L.X_(k-1) - X_(k-2)
         x1 = torch.matmul(L, x)
-        x_ = torch.stack((x, x1), dim=1)  # (b, 2, chan, fin)
+        x_ = torch.stack((x, x1), dim=1)
         if self.K > 1:
             for k in range(2, self.K):
-                x_current = 2 * torch.matmul(L, x_[:, -1]) - x_[:, -2]  # X_k = 2.L.X_(k-1) - X_(k-2)
+                x_current = 2 * torch.matmul(L, x_[:, -1]) - x_[:, -2]
                 x_current = x_current.unsqueeze(dim=1)
                 x_ = torch.cat((x_, x_current), dim=1)
 
-        x_ = x_.permute(1, 0, 2, 3)  # (k, b, chan, fin)   w: (k, 1, fin, fout) f:
-        out = torch.matmul(x_, self.filter_weight)  # (k, b, chan, fout)
-        out = torch.sum(out, dim=0)  # (b, chan, fout)
+        x_ = x_.permute(1, 0, 2, 3)
+        out = torch.matmul(x_, self.filter_weight)
+        out = torch.sum(out, dim=0)
         out = F.relu(out + self.filter_bias)
         return out
 
     def forward(self, data):
-        # x: (b, chan, f) adj
         x, adj = data
         L = self.get_L(adj)
         out = self.chebyshev(x, L)
@@ -167,7 +154,7 @@ class GraphEncoder(nn.Module):
                  graph2token='Linear', encoder_type='GCN'):
         super(GraphEncoder, self).__init__()
         self.graph2token = graph2token
-        self.K = K  # useful for ChebyNet
+        self.K = K
         assert graph2token in ['Linear', 'AvgPool', 'MaxPool', 'Flatten'], "graph2vector type is not supported!"
         if graph2token == 'Linear':
             self.tokenizer = nn.Linear(num_node*out_features, out_features)
@@ -191,8 +178,6 @@ class GraphEncoder(nn.Module):
         return GNN
 
     def forward(self, x, adj):
-        # x: b, channel, feature
-        # adj: m, n, n
         output = self.encoder((x, adj))
         x, _ = output
         if self.tokenizer is not None:
@@ -302,7 +287,6 @@ class EmT(nn.Module):
         )
 
     def forward(self, x):
-        # x: batch, sequence, chan, feature
         b, s, chan, f = x.size()
         x = rearrange(x, 'b s c f  -> (b s) c f')
         if self.graph_encoder_type == 'Cheby':
@@ -310,14 +294,12 @@ class EmT(nn.Module):
         else:
             adjs = self.get_adj()
 
-        # multi-view pyramid residual GNN block
         x_ = x.view(x.size(0), -1)
         x_ = self.to_GNN_out(x_)
         x1 = self.GE1(x, adjs[0])
         x2 = self.GE2(x, adjs[1])
         x = torch.stack((x_, x1, x2), dim=1)
         x = torch.mean(x, dim=1)
-        # temporal contextual transformer
         x = rearrange(x, '(b s) h -> b s h', b=b, s=s)
         x = self.transformer(x)
         x = torch.mean(x, dim=-2)
@@ -325,13 +307,8 @@ class EmT(nn.Module):
         return x
 
     def get_adj(self, self_loop=True):
-        # self.adjs : n, node, node
         num_nodes = self.adjs.shape[-1]
         adj = F.relu(self.adjs + self.adjs.transpose(2, 1))
         if self_loop:
             adj = adj + torch.eye(num_nodes).to(DEVICE)
         return adj
-
-
-
-

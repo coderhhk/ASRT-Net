@@ -1,11 +1,10 @@
-"""Align VEED trial clips to a continuous BrainVision acquisition block."""
-
 import argparse
 from pathlib import Path
 
 import numpy as np
 from scipy import signal
 
+from . import NATIVE_RATES
 from ._io import read, write
 from .features import MAIN, read_header
 
@@ -21,7 +20,7 @@ def ncc(search,template):
 
 def open_wave(path):
     names, scale, fs, binary, _, _ = read_header(path)
-    if fs not in (250, 500) or len(set(names)) != len(names) or not set(MAIN).issubset(names):
+    if fs not in NATIVE_RATES or len(set(names)) != len(names) or not set(MAIN).issubset(names):
         raise ValueError(f'Unsupported sample rate or channel layout in {path.name}')
     wave = np.memmap(binary, dtype='<f4', mode='r').reshape(-1, len(names))
     return names, scale, int(fs), wave
@@ -74,7 +73,7 @@ def locate(header, cut, *, subject, task, ses, part, approx_start_s, channel_off
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Align VEED trial clips to a continuous BrainVision acquisition block.")
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True, help="Output directory for one block")
     args = parser.parse_args()

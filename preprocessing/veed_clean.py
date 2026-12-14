@@ -1,5 +1,3 @@
-"""Clean one VEED BrainVision acquisition block and export mapped trials."""
-
 import argparse
 import json
 from pathlib import Path
@@ -14,6 +12,7 @@ from pybv import write_brainvision
 from scipy import signal
 from threadpoolctl import threadpool_limits
 
+from . import NATIVE_RATES, VEED_HZ
 from . import _veed_clean_helpers as old
 from .features import MAIN, read_header
 
@@ -26,6 +25,8 @@ def log(*x):print(time.strftime('%H:%M:%S'),*x,flush=True)
 
 def fit_part(job,wd,offset):
     starttime=time.time();h=Path(job['source_header']);names,scales,fs,binary,marker,_=read_header(h);sf=int(fs)
+    if fs not in NATIVE_RATES:
+        raise ValueError(f"Unsupported VEED sampling rate: {fs} Hz")
     raw=np.memmap(binary,dtype='<f4',mode='r').reshape(-1,len(names));idx=[(names.index(c)+offset)%len(names) for c in MAIN]
     x=raw[:,idx].T.astype(float)*(scales[idx,None]*1e-6);n=x.shape[1];del raw
     log(job['subject'],job['part'],'source',n/fs,'seconds; detecting source artifacts')
@@ -37,12 +38,15 @@ def fit_part(job,wd,offset):
     del fm
     y=old.filter_valid(x,~bad,fs);del x;y-=y[good].mean(0,keepdims=True)
     np.save(wd/'filtered_1_100.npy',y.astype(np.float32));np.save(wd/'source_bad.npy',bad)
-    z=signal.resample_poly(y[good],250,sf,axis=-1);del y
-    eligible=[int(round(a*250/fs)) for a in range(0,n-4*sf,4*sf) if not bad[a:a+4*sf].any()]
+    z = y[good]
+    del y
+    if sf != VEED_HZ:
+        z = signal.resample_poly(z, VEED_HZ, sf, axis=-1)
+    eligible=[a * VEED_HZ // sf for a in range(0,n-4*sf,4*sf) if not bad[a:a+4*sf].any()]
     assert len(eligible)>=20,('insufficient valid independent-block ICA epochs',len(eligible),job)
     chosen=np.array(eligible)[np.unique(np.linspace(0,len(eligible)-1,min(200,len(eligible))).astype(int))]
-    data=np.stack([z[:,a:a+1000] for a in chosen]);del z
-    info=mne.create_info([MAIN[i] for i in good],250,'eeg');info.set_montage(old.montage())
+    data=np.stack([z[:,a:a + 4 * VEED_HZ] for a in chosen]);del z
+    info=mne.create_info([MAIN[i] for i in good],VEED_HZ,'eeg');info.set_montage(old.montage())
     with info._unlock():info['highpass']=1.;info['lowpass']=100.;info['custom_ref_applied']=1
     epochs=mne.EpochsArray(data,info,tmin=0,baseline=None,verbose=False);del data
     sv=np.linalg.eigvalsh(np.cov(epochs.get_data(copy=False).transpose(1,0,2).reshape(len(good),-1)));rank=int((sv>sv.max()*1e-8).sum());assert rank>=45
@@ -52,7 +56,7 @@ def fit_part(job,wd,offset):
         warnings.simplefilter('always');ica.fit(epochs,verbose=False)
     prob=iclabel_label_components(epochs,ica,inplace=True,backend='onnx')
     comp=ica.get_sources(epochs).get_data(copy=False).transpose(1,0,2).reshape(rank,-1)
-    f, power = signal.welch(comp, fs=250, nperseg=500, axis=-1)
+    f, power = signal.welch(comp, fs=VEED_HZ, nperseg=2 * VEED_HZ, axis=-1)
     total = power[:, (f >= 1) & (f <= 90)].sum(1)
     high_fraction = power[:, (f >= 30) & (f <= 90)].sum(1) / np.maximum(total, 1e-30)
     exclusions = [
@@ -90,6 +94,25 @@ def apply_part(job,wd,mappings,output):
     export_segments(job,wd,meta,cleaned,allbad,mappings,output)
 
 
+def resample_trial(x, mask, native_hz):
+    if native_hz == VEED_HZ:
+        return x, mask
+    if native_hz != 2 * VEED_HZ:
+        raise ValueError(f"Unsupported VEED sampling rate: {native_hz} Hz")
+    bad = np.logical_or.reduceat(mask, np.arange(0, mask.size, 2))
+    edges = np.r_[0, np.flatnonzero(bad[1:] != bad[:-1]) + 1, bad.size]
+    output = np.empty((x.shape[0], bad.size), dtype=x.dtype)
+    for start, stop in zip(edges[:-1], edges[1:]):
+        block = x[:, 2 * start:2 * stop]
+        if block.shape[1] == 1:
+            output[:, start:stop] = block
+        else:
+            output[:, start:stop] = signal.resample_poly(
+                block, 1, 2, axis=-1, padtype="reflect"
+            )
+    return output, bad
+
+
 def export_segments(job,wd,meta,cleaned,allbad,mappings,output):
     fs=meta['native_fs'];sf=int(fs)
     maps=mappings;records=[]
@@ -99,24 +122,20 @@ def export_segments(job,wd,meta,cleaned,allbad,mappings,output):
         mask[:min(N,2*sf)]=True;mask[max(0,N-2*sf):]=True;nsec=N//sf;ep=x[:,:nsec*sf].reshape(62,nsec,sf)
         residual=(np.ptp(ep,axis=-1)>200e-6).any(0)|(ep.std(-1)<.1e-6).any(0)
         for j in np.flatnonzero(residual):mask[j*sf:(j+1)*sf]=True
-        native_valid=~mask
-        if sf==250:
-            out=signal.resample_poly(x,2,1,axis=-1,padtype='reflect')
-            for aa,bb in old.runs(native_valid):
-                if bb-aa>=250:out[:,aa*2:bb*2]=signal.resample_poly(x[:,aa:bb],2,1,axis=-1,padtype='reflect')
-            x=out;mask=np.repeat(mask,2)
-        assert x.shape[1]==len(mask) and abs(x.shape[1]/500-rec['original_cut_duration'])<1/250
+        x, mask = resample_trial(x, mask, fs)
+        if x.shape[1] != len(mask) or abs(x.shape[1] / VEED_HZ - rec['original_cut_duration']) >= 1 / VEED_HZ:
+            raise ValueError("Resampled EEG, mask and trial duration do not match.")
         dest=output/job['subject']/('ses-'+rec['session'])/'eeg';dest.mkdir(parents=True,exist_ok=True);stem=f'{job["subject"]}_ses-{rec["session"]}_task-{rec["task"]}_eeg'
         events=[dict(onset=int(aa),duration=int(bb-aa),description='BAD_invalid_for_DE',type='Comment') for aa,bb in old.runs(mask)]
-        write_brainvision(data=x,sfreq=500,ch_names=MAIN,fname_base=stem,folder_out=dest,events=events,unit='µV',resolution=.1,fmt='binary_float32',overwrite=True)
-        np.savez_compressed(dest/(stem+'_validity.npz'),valid_samples=~mask,eeg_channels=np.array(MAIN),fs_hz=500,source_start_sample=a,source_stop_sample=b)
-        processing=dict(mapping=rec,ica_file=str(wd/'model-ica.fif'),ica_exclude=meta['exclude'],bad_channels=meta['bad_channels'],output_fs=500,output_channels=MAIN,valid_fraction=float((~mask).mean()),review_flag=meta['requires_component_review'],protocol=old.PROTOCOL,reused_clean_cache=meta.get('reused_clean_cache'))
+        write_brainvision(data=x,sfreq=VEED_HZ,ch_names=MAIN,fname_base=stem,folder_out=dest,events=events,unit='µV',resolution=.1,fmt='binary_float32',overwrite=True)
+        np.savez_compressed(dest/(stem+'_validity.npz'),valid_samples=~mask,eeg_channels=np.array(MAIN),fs_hz=VEED_HZ,source_start_sample=a,source_stop_sample=b)
+        processing=dict(mapping=rec,ica_file=str(wd/'model-ica.fif'),ica_exclude=meta['exclude'],bad_channels=meta['bad_channels'],output_fs=VEED_HZ,output_channels=MAIN,valid_fraction=float((~mask).mean()),review_flag=meta['requires_component_review'],protocol=old.PROTOCOL,reused_clean_cache=meta.get('reused_clean_cache'))
         write(dest/(stem+'_processing.json'),processing);records.append(dict(task=rec['task'],header=str(dest/(stem+'.vhdr')),valid_fraction=processing['valid_fraction'],samples=len(mask)))
     write(wd/'export_done.json',dict(subject=job['subject'],part=job['part'],records=records,model_sha256=old.sha(wd/'model-ica.fif'),review_flag=meta['requires_component_review']));log('EXPORT_COMPLETE',job['subject'],job['part'],records)
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Clean one VEED BrainVision acquisition block and export mapped trials.")
     parser.add_argument("--job", type=Path, required=True, help="Acquisition block JSON")
     parser.add_argument("--mapping", type=Path, required=True, help="Aligned trial mapping JSON")
     parser.add_argument("--cap", type=Path, required=True, help="CURRY cap coordinate file")

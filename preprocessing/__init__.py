@@ -1,1 +1,2 @@
-"""VEED trial alignment, EEG cleaning, and DE-LDS feature extraction."""
+VEED_HZ = 250
+NATIVE_RATES = (250, 500)

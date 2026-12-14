@@ -1,5 +1,3 @@
-"""Train and evaluate ASRT-Net on VEED with leave-one-subject-out folds."""
-
 import argparse
 import json
 import os
@@ -78,7 +76,6 @@ def batches(participants, subjects, *, train=False, pin_memory=False):
     y = torch.from_numpy(np.concatenate([participants[subject][1] for subject in subjects]))
     sampler = None
     if train:
-        # Give each participant/class pair equal total sampling weight.
         weights = []
         for subject in subjects:
             labels = participants[subject][1]
@@ -161,7 +158,7 @@ def run_fold(participants, fold, epochs, device):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Train and evaluate ASRT-Net on VEED with leave-one-subject-out folds.")
     parser.add_argument("--data", required=True, type=Path, help="Directory of per-participant feature files")
     parser.add_argument("--output", type=Path, default=Path("runs/veed"), help="Evaluation output directory")
     parser.add_argument("--splits", type=Path, help="Optional archived JSON containing custom_splits")
