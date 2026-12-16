@@ -55,4 +55,4 @@ Cleaning uses the acquisition cap's CURRY coordinate file. For any manually conf
 
 See [LICENSE-CBCR](LICENSE-CBCR) for the noncommercial terms that apply to the bundled third-party code.
 
-The VEED data are available upon request from Professor Yu at <cdutcmysy@gmail.com>.
+The VEED data are available upon request from Professor Yu at <siyi_yu@cdutcm.edu.cn>.
